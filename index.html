@@ -92,6 +92,13 @@ h2.sec{font-size:1.125rem;line-height:1.75rem;text-transform:uppercase}
 .input[readonly]{cursor:default}
 .select{appearance:none;-webkit-appearance:none;text-align:left;padding-right:2rem;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right .6rem center;cursor:pointer}
 .select.empty{color:var(--muted-foreground);font-weight:600}
+.input.auto{border-color:oklch(75% .15 80);background:oklch(97% .04 90)}
+.input.warn{border-color:var(--destructive);background:color-mix(in oklab,var(--destructive) 6%,transparent)}
+.ocr-hint{font-size:11px;line-height:1.2;font-weight:600;color:oklch(50% .12 70);text-align:center;min-height:0}
+.ocr-hint.bad{color:var(--destructive)}
+.ocr-status{display:flex;align-items:center;gap:.5rem;font-size:.8125rem;font-weight:600;color:var(--primary)}
+.ocr-status svg{width:1rem;height:1rem}
+.ocr-status[hidden]{display:none}
 .cond{display:flex;flex-wrap:wrap;align-items:center;gap:1rem}
 .cond label{display:flex;align-items:center;gap:.5rem;font-size:.875rem;font-weight:500;text-transform:capitalize;cursor:pointer}
 
@@ -233,16 +240,17 @@ a.btn{text-decoration:none}
 
     <section class="card space-y">
       <h2 class="sec font-display">2. Dados</h2>
+      <p class="ocr-status no-print" id="ocr-status" hidden></p>
       <div class="data-grid">
-        <label class="field span-2"><span class="section-bar sm">Container *</span><input class="input" data-f="container" aria-label="Container *"></label>
+        <label class="field span-2"><span class="section-bar sm">Container *</span><input class="input" data-f="container" aria-label="Container *"><span class="ocr-hint no-print" data-hint="container"></span></label>
         <label class="field"><span class="section-bar sm">Tam</span><select class="select empty" data-f="tam" aria-label="Tam"><option value="">Selecionar</option><option>20</option><option>40</option><option>45</option></select></label>
         <label class="field"><span class="section-bar sm">Tipo</span><select class="select empty" data-f="tipo" aria-label="Tipo"><option value="">Selecionar</option><option>HC</option><option>FR</option><option>FRHC</option><option>DRY</option><option>OT</option><option>OTHC</option></select></label>
-        <label class="field"><span class="section-bar sm">Tara</span><input class="input" data-f="tara" aria-label="Tara"></label>
-        <label class="field"><span class="section-bar sm">MGW</span><input class="input" data-f="mgw" aria-label="MGW"></label>
+        <label class="field"><span class="section-bar sm">Tara</span><input class="input" data-f="tara" aria-label="Tara"><span class="ocr-hint no-print" data-hint="tara"></span></label>
+        <label class="field"><span class="section-bar sm">MGW</span><input class="input" data-f="mgw" aria-label="MGW"><span class="ocr-hint no-print" data-hint="mgw"></span></label>
       </div>
       <div class="cond" id="cond"><span class="field-label">Condição:</span></div>
       <div class="data-grid">
-        <label class="field"><span class="section-bar sm">Lacre *</span><input class="input" data-f="lacre" aria-label="Lacre *"></label>
+        <label class="field"><span class="section-bar sm">Lacre *</span><input class="input" data-f="lacre" aria-label="Lacre *"><span class="ocr-hint no-print" data-hint="lacre"></span></label>
         <label class="field md-span-2"><span class="section-bar sm">Lacre adicional</span><input class="input" data-f="lacre_adicional" aria-label="Lacre adicional"></label>
         <label class="field md-span-2"><span class="section-bar sm">Cliente</span><input class="input" data-f="cliente" aria-label="Cliente"></label>
         <label class="field"><span class="section-bar sm">Booking</span><input class="input" data-f="booking" aria-label="Booking"></label>
@@ -703,6 +711,175 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 //# sourceMappingURL=html-to-image.js.map
 </script>
 <script>
+/* ---------- Leitura automática das fotos (OCR) ---------- */
+const OCR = (() => {
+  const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+  let libPromise = null, workerPromise = null;
+
+  function loadLib() {
+    if (window.Tesseract) return Promise.resolve();
+    if (!libPromise) libPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = (window.OCR_PATHS && OCR_PATHS.lib) || TESS_URL;
+      s.onload = resolve;
+      s.onerror = () => { libPromise = null; reject(Error('Sem conexão para carregar a leitura de fotos.')); };
+      document.head.appendChild(s);
+    });
+    return libPromise;
+  }
+  function getWorker() {
+    if (!workerPromise) workerPromise = (async () => {
+      await loadLib();
+      const p = window.OCR_PATHS || {};
+      const opts = {};
+      if (p.worker) opts.workerPath = p.worker;
+      if (p.core) opts.corePath = p.core;
+      if (p.lang) opts.langPath = p.lang;
+      const w = await Tesseract.createWorker('eng', 1, opts);
+      await w.setParameters({tessedit_pageseg_mode: '11'}); // texto esparso (fotos)
+      return w;
+    })().catch(e => { workerPromise = null; throw e; });
+    return workerPromise;
+  }
+
+  // Prepara a imagem: tons de cinza + contraste, largura ~1600px
+  function prepare(dataUrl, invert) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const s = Math.min(2, 1600 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const d = ctx.getImageData(0, 0, c.width, c.height), px = d.data;
+        let min = 255, max = 0;
+        const g = new Uint8ClampedArray(px.length / 4);
+        for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+          const v = .299 * px[i] + .587 * px[i + 1] + .114 * px[i + 2];
+          g[j] = v; if (v < min) min = v; if (v > max) max = v;
+        }
+        const k = max > min ? 255 / (max - min) : 1;
+        for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+          let v = (g[j] - min) * k; if (invert) v = 255 - v;
+          px[i] = px[i + 1] = px[i + 2] = v;
+        }
+        ctx.putImageData(d, 0, 0);
+        resolve(c);
+      };
+      img.onerror = reject;
+      img.src = dataUrl;
+    });
+  }
+
+  async function readText(dataUrl) {
+    const w = await getWorker();
+    let text = '';
+    // Duas passadas: normal e invertida (letras brancas em fundo escuro são comuns nas portas)
+    for (const inv of [false, true]) {
+      const r = await w.recognize(await prepare(dataUrl, inv));
+      text += '\n' + (r.data.text || '');
+    }
+    return text.toUpperCase();
+  }
+
+  /* ----- Número do container (ISO 6346) ----- */
+  const L2D = {O:'0', Q:'0', D:'0', I:'1', L:'1', T:'1', Z:'2', S:'5', B:'8', G:'6'};
+  const D2L = {'0':'O', '1':'I', '2':'Z', '5':'S', '8':'B', '6':'G'};
+  function letterVal(ch) {
+    let v = 10;
+    for (let c = 65; c < ch.charCodeAt(0); c++) { v++; if (v % 11 === 0) v++; }
+    return v;
+  }
+  function checkDigit(code10) {
+    let sum = 0;
+    for (let i = 0; i < 10; i++) {
+      const ch = code10[i];
+      const v = /[A-Z]/.test(ch) ? letterVal(ch) : +ch;
+      sum += v * Math.pow(2, i);
+    }
+    return (sum % 11) % 10;
+  }
+  function fixLetters(s) { return s.split('').map(c => /[0-9]/.test(c) ? (D2L[c] || c) : c).join(''); }
+  function fixDigits(s) { return s.split('').map(c => /[A-Z]/.test(c) ? (L2D[c] || c) : c).join(''); }
+
+  function findContainer(text) {
+    // Junta letras/números separados por espaços, barras e caixas do dígito
+    const lines = text.split(/\n+/);
+    const cands = [];
+    const chunks = [...lines, lines.join(' ')];
+    for (const line of chunks) {
+      const flat = line.replace(/[^A-Z0-9]/g, '');
+      for (let i = 0; i + 11 <= flat.length; i++) {
+        const raw = flat.slice(i, i + 11);
+        const owner = fixLetters(raw.slice(0, 4));
+        const num = fixDigits(raw.slice(4));
+        if (!/^[A-Z]{3}[UJZ]$/.test(owner) || !/^\d{7}$/.test(num)) continue;
+        const code = owner + num;
+        const valid = checkDigit(code.slice(0, 10)) === +code[10];
+        // pontua: válido > exato sem correções
+        const exact = raw === code;
+        cands.push({code, valid, score:(valid ? 10 : 0) + (exact ? 2 : 0) + (owner[3] === 'U' ? 1 : 0)});
+      }
+    }
+    cands.sort((a, b) => b.score - a.score);
+    return cands[0] || null;
+  }
+
+  /* ----- Tara / MGW ----- */
+  function toKg(s) {
+    const n = parseInt(s.replace(/[^0-9]/g, ''), 10);
+    return isNaN(n) ? null : n;
+  }
+  function findWeight(text, labels, min, max) {
+    const t = text.replace(/\n/g, ' ');
+    const re = new RegExp('(?:' + labels + ')[^0-9]{0,25}((?:\\d[\\d.,\\s]{2,8}\\d))\\s*(K\\s*G|KGS|LB)?', 'g');
+    let m, best = null;
+    while ((m = re.exec(t))) {
+      // ignora valores em libras
+      if (m[2] && /LB/.test(m[2])) continue;
+      const parts = m[1].trim().split(/\s{2,}/);
+      const n = toKg(parts[0]);
+      if (n !== null && n >= min && n <= max) { best = n; break; }
+    }
+    if (best === null) {
+      // procura "#### KG" sem rótulo, dentro da faixa
+      const re2 = /(\d{1,2}[.,]?\d{3})\s*KGS?/g;
+      while ((m = re2.exec(t))) { const n = toKg(m[1]); if (n >= min && n <= max) { best = n; break; } }
+    }
+    return best;
+  }
+  const fmt = n => n.toLocaleString('pt-BR');
+
+  /* ----- Lacre ----- */
+  function findSeal(text) {
+    const toks = text.replace(/[|]/g, ' ').split(/[\s]+/).map(t => t.replace(/[^A-Z0-9-]/g, '').replace(/^-+|-+$/g, ''));
+    const cands = toks.filter(t => !/^[A-Z]{4}\d{6,7}$/.test(t)).filter(t => t.length >= 5 && t.length <= 16 && (t.match(/\d/g) || []).length >= 4)
+      .map(t => ({t, score:(t.match(/\d/g) || []).length + (/^[A-Z]{1,4}-?\d+$/.test(t) ? 3 : 0) + (/^\d+$/.test(t) ? 1 : 0)}));
+    cands.sort((a, b) => b.score - a.score);
+    return cands[0] ? cands[0].t : null;
+  }
+
+  async function readDoor(dataUrl) {
+    const text = await readText(dataUrl);
+    const c = findContainer(text);
+    return {
+      container: c ? c.code : null,
+      containerValid: c ? c.valid : false,
+      tara: (n => n ? fmt(n) : null)(findWeight(text, 'TAR[EA]|TA\\s?RE|T\\.?W', 1200, 7000)),
+      mgw: (n => n ? fmt(n) : null)(findWeight(text, 'MAX[\\s.]*GR|M\\.?G\\.?W|GROSS|MAX\\.?\\s*WT', 20000, 40000)),
+      text
+    };
+  }
+  async function readSeal(dataUrl) {
+    const text = await readText(dataUrl);
+    return {lacre: findSeal(text), text};
+  }
+  return {readDoor, readSeal, findContainer, findWeight, findSeal, checkDigit, warm: () => getWorker().catch(() => {})};
+})();
+
+</script>
+<script>
 (() => {
 "use strict";
 const ICON = {
@@ -826,9 +1003,73 @@ async function compress(file) {
 async function attach(kind, file) {
   if (!file) return;
   state.busy[kind] = true; update();
-  try { state.photos[kind] = await compress(file); toast('success', 'Foto anexada'); }
+  let ok = false;
+  try { state.photos[kind] = await compress(file); ok = true; toast('success', 'Foto anexada'); }
   catch { toast('error', 'Não foi possível anexar a foto. Tente outra imagem.'); }
   finally { state.busy[kind] = false; update(); }
+  if (ok && (kind === 'porta' || kind === 'lacre')) autoRead(kind);
+}
+
+/* ---------- preenchimento automático pela foto ---------- */
+const auto = {};            // campo -> valor preenchido pela leitura
+let ocrJobs = 0;
+function setStatus(msg) {
+  const el = $('#ocr-status');
+  if (msg) { el.hidden = false; el.innerHTML = ICON.loader + '<span>' + esc(msg) + '</span>'; } else el.hidden = true;
+}
+function setField(k, v, warnMsg) {
+  const el = document.querySelector(`[data-f="${k}"]`);
+  // só preenche se vazio ou se o valor atual veio de uma leitura anterior
+  if (state.fields[k] && auto[k] !== state.fields[k]) return false;
+  state.fields[k] = v; el.value = v; auto[k] = v;
+  markField(k, warnMsg);
+  return true;
+}
+function markField(k, warnMsg) {
+  const el = document.querySelector(`[data-f="${k}"]`), h = document.querySelector(`[data-hint="${k}"]`);
+  if (!el || !h) return;
+  const isAuto = auto[k] !== undefined && auto[k] === state.fields[k];
+  el.classList.toggle('auto', isAuto && !warnMsg);
+  el.classList.toggle('warn', !!warnMsg);
+  h.classList.toggle('bad', !!warnMsg);
+  h.textContent = warnMsg || (isAuto ? 'Lido da foto — confira' : '');
+}
+async function autoRead(kind) {
+  const img = state.photos[kind];
+  ocrJobs++;
+  setStatus(kind === 'porta' ? 'Lendo número do container, tara e MGW na foto…' : 'Lendo número do lacre na foto…');
+  updateButton();
+  try {
+    const filled = [];
+    if (kind === 'porta') {
+      const r = await OCR.readDoor(img);
+      if (state.photos[kind] !== img) return;
+      if (r.container && setField('container', r.container, r.containerValid ? '' : 'Dígito verificador não confere — confira')) filled.push('container');
+      if (r.tara && setField('tara', r.tara)) filled.push('tara');
+      if (r.mgw && setField('mgw', r.mgw)) filled.push('MGW');
+    } else {
+      const r = await OCR.readSeal(img);
+      if (state.photos[kind] !== img) return;
+      if (r.lacre && setField('lacre', r.lacre)) filled.push('lacre');
+    }
+    if (filled.length) toast('success', 'Lido da foto: ' + filled.join(', ') + '. Confira os valores.');
+    else toast('error', kind === 'porta' ? 'Não consegui ler o número do container na foto. Digite manualmente.' : 'Não consegui ler o lacre na foto. Digite manualmente.');
+  } catch (e) {
+    console.error('OCR', e);
+    toast('error', 'Leitura automática indisponível agora. Preencha os campos manualmente.');
+  } finally {
+    ocrJobs--; if (!ocrJobs) setStatus('');
+    update();
+  }
+}
+// valida o número digitado (ISO 6346)
+function validateContainer() {
+  const v = state.fields.container;
+  if (/^[A-Z]{4}\d{7}$/.test(v)) {
+    markField('container', OCR.checkDigit(v.slice(0, 10)) === +v[10] ? '' : 'Dígito verificador não confere — confira');
+  } else if (v.length >= 11) {
+    markField('container', 'Formato esperado: 4 letras + 7 números (ex.: MSCU1234565)');
+  } else markField('container', '');
 }
 
 /* ---------- static builders ---------- */
@@ -909,7 +1150,7 @@ function update() {
 
 function updateButton(list = pendingList().list) {
   const b = $('#finish');
-  const anyBusy = Object.values(state.busy).some(Boolean);
+  const anyBusy = Object.values(state.busy).some(Boolean) || ocrJobs > 0;
   const preparing = !list.length && !state.pdf;
   b.disabled = state.sharing || anyBusy || preparing;
   b.innerHTML = (state.sharing || preparing ? ICON.loader : ICON.share) + ' ' +
@@ -926,7 +1167,7 @@ function schedulePdf() {
   if (pdfAbort) pdfAbort.abort();
   const f = state.fields;
   if (!state.artwork || !f.container || !f.lacre || !f.nome || !state.approved) return;
-  if (Object.values(state.busy).some(Boolean)) return;
+  if (Object.values(state.busy).some(Boolean) || ocrJobs) return;
   if (requiredPhotos(state.condition, state.approved).some(k => !state.photos[k])) return;
   const ctrl = new AbortController(); pdfAbort = ctrl;
   pdfTimer = setTimeout(async () => {
@@ -995,7 +1236,7 @@ async function createPdf(root, sig) {
   clone.querySelectorAll('input, textarea').forEach(el => {
     const src = el.dataset.f ? root.querySelector(`[data-f="${el.dataset.f}"]`) : null;
     const d = document.createElement('div');
-    d.className = el.className + ' pdf-value';
+    d.className = el.className.replace(/\b(auto|warn)\b/g, '') + ' pdf-value';
     d.textContent = (src ? src.value : el.value) || '—';
     el.replaceWith(d);
   });
@@ -1125,7 +1366,13 @@ function init() {
     const k = el.dataset.f;
     el.value = state.fields[k];
     const h = () => {
+      if (k === 'container' || k === 'lacre') {
+        const pos = el.selectionStart; el.value = el.value.toUpperCase().replace(k === 'container' ? /[^A-Z0-9]/g : /[^A-Z0-9-]/g, '');
+        try { el.setSelectionRange(pos, pos); } catch {}
+      }
       state.fields[k] = el.value;
+      if (auto[k] !== undefined && auto[k] !== el.value) delete auto[k];
+      if (k === 'container') validateContainer(); else markField(k, '');
       if (el.tagName === 'SELECT') el.classList.toggle('empty', !el.value);
       update();
     };
