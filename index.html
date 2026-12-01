@@ -902,6 +902,8 @@ const PHOTOS = [
 const DAMAGE = [{kind:'avaria1',label:'Avaria 1'},{kind:'avaria2',label:'Avaria 2'},{kind:'avaria3',label:'Avaria 3'}];
 const DETECTION = ['Quebrado','Cortado','Amassado','Furado','Faltando','Rachado','Sujo / Odor','Praga visível'];
 const SECURITY = ['Chassi','Porta','Lateral direita','Lateral esquerda','Parede frontal','Teto','Piso','Carcaça Ventil. Reefer'];
+// Endereço do Cloudflare Worker que envia a cópia por e-mail (vazio = não envia)
+const EMAIL_ENDPOINT = 'https://checklist-email.welington-f1a.workers.dev/';
 const LOCAL = 'Patio 1 REDEX';
 const INFO = 'Container amassado, arranhado e enferrujado dentro do padrão do armador';
 const LABELS = {intercambio:'Intercâmbio',porta:'Porta do container',interior:'Interior',lacre:'Lacre',avaria1:'Avaria 1',avaria2:'Avaria 2',avaria3:'Avaria 3'};
@@ -1333,11 +1335,46 @@ async function share(file) {
   catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; await download(file); return 'downloaded'; }
 }
 
+/* ---------- cópia por e-mail ---------- */
+let emailedPdf = null, emailing = null;
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+async function emailCopy(file) {
+  if (!EMAIL_ENDPOINT || EMAIL_ENDPOINT.startsWith('__')) return;
+  if (emailedPdf === file || emailing === file) return;   // não manda o mesmo PDF duas vezes
+  emailing = file;
+  const f = state.fields;
+  const fields = {...f,
+    condicao: state.condition === 'reaproveitado' ? 'Reaproveitamento' : state.condition,
+    deteccao: [...state.detection].join(', ') || 'Nenhuma avaria marcada',
+    seguranca: [...state.security].join(', '),
+    aprovado: state.approved === 'sim' ? 'Sim' : state.approved === 'nao' ? 'Não' : ''};
+  delete fields.info;
+  try {
+    const pdf = await fileToBase64(file);
+    const res = await fetch(EMAIL_ENDPOINT, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({filename:file.name, pdf, fields})});
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) throw Error(out.error || ('HTTP ' + res.status));
+    emailedPdf = file;
+    toast('success', 'Cópia do PDF enviada por e-mail');
+  } catch (e) {
+    console.error('E-mail', e);
+    toast('error', 'Não foi possível enviar a cópia por e-mail. Toque em Finalizar de novo para tentar.');
+  } finally { if (emailing === file) emailing = null; }
+}
+
 async function finish() {
   const {list} = pendingList();
   if (list.length) { toast('error', 'Falta: ' + list.join(', ')); return; }
   if (!state.pdf) { toast('error', 'O PDF ainda não está pronto. Tente novamente.'); return; }
   state.sharing = true; updateButton();
+  emailCopy(state.pdf);   // em paralelo, sem atrasar o WhatsApp
   try { if (await share(state.pdf) === 'downloaded') $('#dlg').classList.add('open'); }
   finally { state.sharing = false; updateButton(); }
 }
