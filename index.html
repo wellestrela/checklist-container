@@ -253,7 +253,7 @@ a.btn{text-decoration:none}
         <label class="field"><span class="section-bar sm">Lacre *</span><input class="input" data-f="lacre" aria-label="Lacre *"><span class="ocr-hint no-print" data-hint="lacre"></span></label>
         <label class="field md-span-2"><span class="section-bar sm">Lacre adicional</span><input class="input" data-f="lacre_adicional" aria-label="Lacre adicional"></label>
         <label class="field md-span-2"><span class="section-bar sm">Cliente</span><input class="input" data-f="cliente" aria-label="Cliente"></label>
-        <label class="field"><span class="section-bar sm">Booking</span><input class="input" data-f="booking" aria-label="Booking"></label>
+        <label class="field"><span class="section-bar sm">Booking</span><input class="input" data-f="booking" aria-label="Booking"><span class="ocr-hint no-print" data-hint="booking"></span></label>
       </div>
       <div class="person-grid">
         <label class="field"><span class="section-bar sm">Realizado por — Nome legível *</span><input class="input" data-f="nome" aria-label="Nome legível"></label>
@@ -873,11 +873,25 @@ const OCR = (() => {
       text
     };
   }
+  function findBooking(text) {
+    const t = text.replace(/\n/g, '  ');
+    const re = /(BOOKING|RESERVA|PRA[ÇC]A|RELEASE)\s*(?:N[º°O.]*\s*)?[:\-.]?\s*([A-Z0-9][A-Z0-9\-\/]{3,20})/g;
+    let m;
+    while ((m = re.exec(t))) {
+      const v = m[2].replace(/[^A-Z0-9-]/g, '');
+      if ((v.match(/\d/g) || []).length >= 3 && !/^[A-Z]{4}\d{7}$/.test(v)) return v;
+    }
+    return null;
+  }
+  async function readEir(dataUrl) {
+    const text = await readText(dataUrl);
+    return {booking: findBooking(text), text};
+  }
   async function readSeal(dataUrl) {
     const text = await readText(dataUrl);
     return {lacre: findSeal(text), text};
   }
-  return {readDoor, readSeal, findContainer, findWeight, findSeal, checkDigit, warm: () => getWorker().catch(() => {})};
+  return {readDoor, readSeal, readEir, findBooking, findContainer, findWeight, findSeal, checkDigit, warm: () => getWorker().catch(() => {})};
 })();
 
 </script>
@@ -1011,7 +1025,7 @@ async function attach(kind, file) {
   try { state.photos[kind] = await compress(file); ok = true; toast('success', 'Foto anexada'); }
   catch { toast('error', 'Não foi possível anexar a foto. Tente outra imagem.'); }
   finally { state.busy[kind] = false; update(); }
-  if (ok && (kind === 'porta' || kind === 'lacre')) autoRead(kind);
+  if (ok && (kind === 'porta' || kind === 'lacre' || kind === 'intercambio')) autoRead(kind);
 }
 
 /* ---------- preenchimento automático pela foto ---------- */
@@ -1083,14 +1097,14 @@ const kgNum = v => { const n = parseInt(String(v ?? '').replace(/[^0-9]/g, ''), 
 async function autoRead(kind) {
   const img = state.photos[kind];
   ocrJobs++;
-  setStatus(kind === 'porta' ? 'Lendo container, código ISO, tara e MGW na foto…' : 'Lendo número do lacre na foto…');
+  setStatus(kind === 'porta' ? 'Lendo container, código ISO, tara e MGW na foto…' : kind === 'intercambio' ? 'Lendo booking / reserva no intercâmbio…' : 'Lendo número do lacre na foto…');
   updateButton();
   try {
     let r = null;
     try { r = await readWithAI(kind, img); }
     catch (e) {
       console.warn('Leitura por IA indisponível, usando leitura no aparelho', e);
-      r = kind === 'porta' ? await OCR.readDoor(img) : await OCR.readSeal(img);
+      r = kind === 'porta' ? await OCR.readDoor(img) : kind === 'intercambio' ? await OCR.readEir(img) : await OCR.readSeal(img);
       if (r.tara) r.tara = kgNum(r.tara);
       if (r.mgw) r.mgw = kgNum(r.mgw);
     }
@@ -1107,9 +1121,11 @@ async function autoRead(kind) {
       const tara = kgNum(r.tara), mgw = kgNum(r.mgw);
       if (tara && tara >= 1200 && tara <= 8000 && setField('tara', kgFmt(tara))) filled.push('tara');
       if (mgw && mgw >= 20000 && mgw <= 40000 && setField('mgw', kgFmt(mgw))) filled.push('MGW');
+    } else if (kind === 'intercambio') {
+      if (r.booking && setField('booking', r.booking)) filled.push('booking' + (r.label && !/BOOKING/i.test(r.label) ? ' (' + r.label.toLowerCase() + ')' : ''));
     } else if (r.lacre && r.lacre.length >= 4 && setField('lacre', r.lacre)) filled.push('lacre');
     if (filled.length) toast('success', 'Lido da foto: ' + filled.join(', ') + '. Confira os valores.');
-    else toast('error', kind === 'porta' ? 'Não consegui ler os dados na foto. Tente outra foto mais de frente ou digite manualmente.' : 'Não consegui ler o lacre na foto. Tente uma foto mais de perto ou digite manualmente.');
+    else toast('error', kind === 'intercambio' ? 'Não encontrei booking / reserva / praça / release no intercâmbio. Digite manualmente.' : kind === 'porta' ? 'Não consegui ler os dados na foto. Tente outra foto mais de frente ou digite manualmente.' : 'Não consegui ler o lacre na foto. Tente uma foto mais de perto ou digite manualmente.');
   } catch (e) {
     console.error('OCR', e);
     toast('error', 'Leitura automática indisponível agora. Preencha os campos manualmente.');
