@@ -92,7 +92,7 @@ h2.sec{font-size:1.125rem;line-height:1.75rem;text-transform:uppercase}
 .input[readonly]{cursor:default}
 .select{appearance:none;-webkit-appearance:none;text-align:left;padding-right:2rem;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right .6rem center;cursor:pointer}
 .select.empty{color:var(--muted-foreground);font-weight:600}
-.input.auto{border-color:oklch(75% .15 80);background:oklch(97% .04 90)}
+.select.auto,.input.auto{border-color:oklch(75% .15 80);background:oklch(97% .04 90)}
 .input.warn{border-color:var(--destructive);background:color-mix(in oklab,var(--destructive) 6%,transparent)}
 .ocr-hint{font-size:11px;line-height:1.2;font-weight:600;color:oklch(50% .12 70);text-align:center;min-height:0}
 .ocr-hint.bad{color:var(--destructive)}
@@ -243,8 +243,8 @@ a.btn{text-decoration:none}
       <p class="ocr-status no-print" id="ocr-status" hidden></p>
       <div class="data-grid">
         <label class="field span-2"><span class="section-bar sm">Container *</span><input class="input" data-f="container" aria-label="Container *"><span class="ocr-hint no-print" data-hint="container"></span></label>
-        <label class="field"><span class="section-bar sm">Tam</span><select class="select empty" data-f="tam" aria-label="Tam"><option value="">Selecionar</option><option>20</option><option>40</option><option>45</option></select></label>
-        <label class="field"><span class="section-bar sm">Tipo</span><select class="select empty" data-f="tipo" aria-label="Tipo"><option value="">Selecionar</option><option>HC</option><option>FR</option><option>FRHC</option><option>DRY</option><option>OT</option><option>OTHC</option></select></label>
+        <label class="field"><span class="section-bar sm">Tam</span><select class="select empty" data-f="tam" aria-label="Tam"><option value="">Selecionar</option><option>20</option><option>40</option><option>45</option></select><span class="ocr-hint no-print" data-hint="tam"></span></label>
+        <label class="field"><span class="section-bar sm">Tipo</span><select class="select empty" data-f="tipo" aria-label="Tipo"><option value="">Selecionar</option><option>HC</option><option>FR</option><option>FRHC</option><option>DRY</option><option>OT</option><option>OTHC</option></select><span class="ocr-hint no-print" data-hint="tipo"></span></label>
         <label class="field"><span class="section-bar sm">Tara</span><input class="input" data-f="tara" aria-label="Tara"><span class="ocr-hint no-print" data-hint="tara"></span></label>
         <label class="field"><span class="section-bar sm">MGW</span><input class="input" data-f="mgw" aria-label="MGW"><span class="ocr-hint no-print" data-hint="mgw"></span></label>
       </div>
@@ -863,7 +863,9 @@ const OCR = (() => {
   async function readDoor(dataUrl) {
     const text = await readText(dataUrl);
     const c = findContainer(text);
+    const isoM = text.replace(/[^A-Z0-9\n ]/g, ' ').match(/\b([24L][0-9][GURPT][0-9])\b/);
     return {
+      iso: isoM ? isoM[1] : null,
       container: c ? c.code : null,
       containerValid: c ? c.valid : false,
       tara: (n => n ? fmt(n) : null)(findWeight(text, 'TAR[EA]|TA\\s?RE|T\\.?W', 1200, 7000)),
@@ -1024,6 +1026,7 @@ function setField(k, v, warnMsg) {
   // só preenche se vazio ou se o valor atual veio de uma leitura anterior
   if (state.fields[k] && auto[k] !== state.fields[k]) return false;
   state.fields[k] = v; el.value = v; auto[k] = v;
+  if (el.tagName === 'SELECT') el.classList.toggle('empty', !el.value);
   markField(k, warnMsg);
   return true;
 }
@@ -1036,26 +1039,77 @@ function markField(k, warnMsg) {
   h.classList.toggle('bad', !!warnMsg);
   h.textContent = warnMsg || (isAuto ? 'Lido da foto — confira' : '');
 }
+// Código ISO (ex.: 45G1) → Tam e Tipo do formulário
+function isoToTamTipo(code) {
+  const c = String(code || '').toUpperCase();
+  if (!/^[24L][0-9A-Z][A-Z][0-9A-Z]$/.test(c)) return {};
+  const tam = {'2':'20', '4':'40', 'L':'45'}[c[0]];
+  const hc = c[1] === '5';
+  const base = {G:'DRY', U:'OT', P:'FR'}[c[2]];
+  let tipo = null;
+  if (base === 'DRY') tipo = hc ? 'HC' : 'DRY';
+  else if (base === 'OT') tipo = hc ? 'OTHC' : 'OT';
+  else if (base === 'FR') tipo = hc ? 'FRHC' : 'FR';
+  return {tam, tipo};
+}
+const OCR_URL = (EMAIL_ENDPOINT && !EMAIL_ENDPOINT.startsWith('__')) ? EMAIL_ENDPOINT.replace(/\/?$/, '/ocr') : '';
+function imageForAI(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL('image/jpeg', .85).split(',')[1]);
+    };
+    img.onerror = reject; img.src = dataUrl;
+  });
+}
+async function readWithAI(kind, dataUrl) {
+  if (!OCR_URL) throw Error('sem servidor');
+  const image = await imageForAI(dataUrl);
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 45000);
+  try {
+    const res = await fetch(OCR_URL, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({kind, image}), signal:ctrl.signal});
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) throw Error(out.error || ('HTTP ' + res.status));
+    return out.result || {};
+  } finally { clearTimeout(t); }
+}
+const kgFmt = n => (typeof n === 'number' ? n : parseInt(String(n).replace(/[^0-9]/g, ''), 10)).toLocaleString('pt-BR');
+const kgNum = v => { const n = parseInt(String(v ?? '').replace(/[^0-9]/g, ''), 10); return isNaN(n) ? null : n; };
+
 async function autoRead(kind) {
   const img = state.photos[kind];
   ocrJobs++;
-  setStatus(kind === 'porta' ? 'Lendo número do container, tara e MGW na foto…' : 'Lendo número do lacre na foto…');
+  setStatus(kind === 'porta' ? 'Lendo container, código ISO, tara e MGW na foto…' : 'Lendo número do lacre na foto…');
   updateButton();
   try {
+    let r = null;
+    try { r = await readWithAI(kind, img); }
+    catch (e) {
+      console.warn('Leitura por IA indisponível, usando leitura no aparelho', e);
+      r = kind === 'porta' ? await OCR.readDoor(img) : await OCR.readSeal(img);
+      if (r.tara) r.tara = kgNum(r.tara);
+      if (r.mgw) r.mgw = kgNum(r.mgw);
+    }
+    if (state.photos[kind] !== img) return;
     const filled = [];
     if (kind === 'porta') {
-      const r = await OCR.readDoor(img);
-      if (state.photos[kind] !== img) return;
-      if (r.container && setField('container', r.container, r.containerValid ? '' : 'Dígito verificador não confere — confira')) filled.push('container');
-      if (r.tara && setField('tara', r.tara)) filled.push('tara');
-      if (r.mgw && setField('mgw', r.mgw)) filled.push('MGW');
-    } else {
-      const r = await OCR.readSeal(img);
-      if (state.photos[kind] !== img) return;
-      if (r.lacre && setField('lacre', r.lacre)) filled.push('lacre');
-    }
+      if (r.container && /^[A-Z]{4}\d{7}$/.test(r.container)) {
+        const ok = OCR.checkDigit(r.container.slice(0, 10)) === +r.container[10];
+        if (setField('container', r.container, ok ? '' : 'Dígito verificador não confere — confira')) filled.push('container');
+      }
+      const it = isoToTamTipo(r.iso);
+      if (it.tam && setField('tam', it.tam)) filled.push('tamanho');
+      if (it.tipo && setField('tipo', it.tipo)) filled.push('tipo');
+      const tara = kgNum(r.tara), mgw = kgNum(r.mgw);
+      if (tara && tara >= 1200 && tara <= 8000 && setField('tara', kgFmt(tara))) filled.push('tara');
+      if (mgw && mgw >= 20000 && mgw <= 40000 && setField('mgw', kgFmt(mgw))) filled.push('MGW');
+    } else if (r.lacre && r.lacre.length >= 4 && setField('lacre', r.lacre)) filled.push('lacre');
     if (filled.length) toast('success', 'Lido da foto: ' + filled.join(', ') + '. Confira os valores.');
-    else toast('error', kind === 'porta' ? 'Não consegui ler o número do container na foto. Digite manualmente.' : 'Não consegui ler o lacre na foto. Digite manualmente.');
+    else toast('error', kind === 'porta' ? 'Não consegui ler os dados na foto. Tente outra foto mais de frente ou digite manualmente.' : 'Não consegui ler o lacre na foto. Tente uma foto mais de perto ou digite manualmente.');
   } catch (e) {
     console.error('OCR', e);
     toast('error', 'Leitura automática indisponível agora. Preencha os campos manualmente.');
