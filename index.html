@@ -251,7 +251,7 @@ a.btn{text-decoration:none}
       <div class="cond" id="cond"><span class="field-label">Condição:</span></div>
       <div class="data-grid">
         <label class="field"><span class="section-bar sm">Lacre *</span><input class="input" data-f="lacre" aria-label="Lacre *"><span class="ocr-hint no-print" data-hint="lacre"></span></label>
-        <label class="field md-span-2"><span class="section-bar sm">Lacre adicional</span><input class="input" data-f="lacre_adicional" aria-label="Lacre adicional"></label>
+        <label class="field md-span-2"><span class="section-bar sm">Lacre adicional</span><input class="input" data-f="lacre_adicional" aria-label="Lacre adicional"><span class="ocr-hint no-print" data-hint="lacre_adicional"></span></label>
         <label class="field md-span-2"><span class="section-bar sm">Cliente</span><input class="input" data-f="cliente" aria-label="Cliente"></label>
         <label class="field"><span class="section-bar sm">Booking</span><input class="input" data-f="booking" aria-label="Booking"><span class="ocr-hint no-print" data-hint="booking"></span></label>
       </div>
@@ -922,10 +922,14 @@ const SECURITY = ['Chassi','Porta','Lateral direita','Lateral esquerda','Parede 
 const EMAIL_ENDPOINT = 'https://checklist-email.welington-f1a.workers.dev/';
 const LOCAL = 'Patio 1 REDEX';
 const INFO = 'Container amassado, arranhado e enferrujado dentro do padrão do armador';
-const LABELS = {intercambio:'Intercâmbio',porta:'Porta do container',interior:'Interior',lacre:'Lacre',avaria1:'Avaria 1',avaria2:'Avaria 2',avaria3:'Avaria 3'};
+const LABELS = {intercambio:'Intercâmbio',porta:'Porta do container',interior:'Interior',lacre:'Lacre',avaria1:'Avaria 1',avaria2:'Avaria 2',avaria3:'Avaria 3',lacre2:'Lacre adicional'};
+// Foto extra exigida quando o container está cheio e tem lacre adicional
+const LACRE2 = {kind:'lacre2',label:'Lacre adicional',hint:'Número do lacre adicional legível'};
 
+function needsLacre2() { return state.condition === 'cheio' && !!state.fields.lacre_adicional.trim(); }
 function requiredPhotos(cond, approved) {
-  const base = cond === 'cheio' ? ['porta','lacre'] : cond === 'reaproveitado' ? ['interior','porta'] : ['intercambio','porta','interior','lacre'];
+  let base = cond === 'cheio' ? ['porta','lacre'] : cond === 'reaproveitado' ? ['interior','porta'] : ['intercambio','porta','interior','lacre'];
+  if (needsLacre2()) base = [...base, 'lacre2'];
   return approved === 'nao' ? [...base, ...DAMAGE.map(d => d.kind)] : base;
 }
 
@@ -1025,7 +1029,7 @@ async function attach(kind, file) {
   try { state.photos[kind] = await compress(file); ok = true; toast('success', 'Foto anexada'); }
   catch { toast('error', 'Não foi possível anexar a foto. Tente outra imagem.'); }
   finally { state.busy[kind] = false; update(); }
-  if (ok && (kind === 'porta' || kind === 'lacre' || kind === 'intercambio')) autoRead(kind);
+  if (ok && ['porta','lacre','lacre2','intercambio'].includes(kind)) autoRead(kind);
 }
 
 /* ---------- preenchimento automático pela foto ---------- */
@@ -1097,14 +1101,14 @@ const kgNum = v => { const n = parseInt(String(v ?? '').replace(/[^0-9]/g, ''), 
 async function autoRead(kind) {
   const img = state.photos[kind];
   ocrJobs++;
-  setStatus(kind === 'porta' ? 'Lendo container, código ISO, tara e MGW na foto…' : kind === 'intercambio' ? 'Lendo booking / reserva no intercâmbio…' : 'Lendo número do lacre na foto…');
+  setStatus(kind === 'lacre2' ? 'Conferindo o número do lacre adicional na foto…' : kind === 'porta' ? 'Lendo container, código ISO, tara e MGW na foto…' : kind === 'intercambio' ? 'Lendo booking / reserva no intercâmbio…' : 'Lendo número do lacre na foto…');
   updateButton();
   try {
     let r = null;
-    try { r = await readWithAI(kind, img); }
+    try { r = await readWithAI(kind === 'lacre2' ? 'lacre' : kind, img); }
     catch (e) {
       console.warn('Leitura por IA indisponível, usando leitura no aparelho', e);
-      r = kind === 'porta' ? await OCR.readDoor(img) : kind === 'intercambio' ? await OCR.readEir(img) : await OCR.readSeal(img);
+      r = kind === 'lacre2' ? await OCR.readSeal(img) : kind === 'porta' ? await OCR.readDoor(img) : kind === 'intercambio' ? await OCR.readEir(img) : await OCR.readSeal(img);
       if (r.tara) r.tara = kgNum(r.tara);
       if (r.mgw) r.mgw = kgNum(r.mgw);
     }
@@ -1121,6 +1125,17 @@ async function autoRead(kind) {
       const tara = kgNum(r.tara), mgw = kgNum(r.mgw);
       if (tara && tara >= 1200 && tara <= 8000 && setField('tara', kgFmt(tara))) filled.push('tara');
       if (mgw && mgw >= 20000 && mgw <= 40000 && setField('mgw', kgFmt(mgw))) filled.push('MGW');
+    } else if (kind === 'lacre2') {
+      const lido = r.lacre && r.lacre.length >= 4 ? r.lacre : null;
+      const typed = state.fields.lacre_adicional.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      if (lido && typed && lido.replace(/[^A-Z0-9]/g, '') !== typed) {
+        markField('lacre_adicional', 'A foto mostra ' + lido + ' — confira');
+        toast('error', 'O lacre adicional na foto (' + lido + ') é diferente do digitado. Confira.');
+        return;
+      }
+      if (lido) { markField('lacre_adicional', ''); toast('success', 'Lacre adicional confere com a foto.'); }
+      else toast('error', 'Não consegui ler o lacre adicional na foto. Confira o número manualmente.');
+      return;
     } else if (kind === 'intercambio') {
       if (r.booking && setField('booking', r.booking)) filled.push('booking' + (r.label && !/BOOKING/i.test(r.label) ? ' (' + r.label.toLowerCase() + ')' : ''));
     } else if (r.lacre && r.lacre.length >= 4 && setField('lacre', r.lacre)) filled.push('lacre');
@@ -1166,7 +1181,7 @@ function buildOptions(list, key, container, before) {
 /* ---------- render ---------- */
 function pendingList() {
   const req = requiredPhotos(state.condition, state.approved);
-  const missing = [...PHOTOS, ...DAMAGE].filter(p => req.includes(p.kind) && !state.photos[p.kind]);
+  const missing = [...PHOTOS, LACRE2, ...DAMAGE].filter(p => req.includes(p.kind) && !state.photos[p.kind]);
   const f = state.fields;
   return {req, missing, list: [
     ...missing.map(p => 'Foto: ' + p.label),
@@ -1186,6 +1201,7 @@ function update() {
 
   const ph = $('#photos'); ph.innerHTML = '';
   PHOTOS.forEach(p => ph.appendChild(photoTile(p, req.includes(p.kind), false)));
+  if (needsLacre2()) ph.appendChild(photoTile(LACRE2, true, false));
 
   document.querySelectorAll('#cond label').forEach(l => {
     const k = l.dataset.k;
@@ -1349,7 +1365,7 @@ async function createPdf(root, sig) {
 
     for (const [kind, data] of Object.entries(state.photos)) {
       checkAbort(sig);
-      if (!data || (kind.startsWith('avaria') && state.approved !== 'nao')) continue;
+      if (!data || (kind.startsWith('avaria') && state.approved !== 'nao') || (kind === 'lacre2' && !needsLacre2())) continue;
       doc.addPage();
       doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
       doc.text('Foto: ' + LABELS[kind], 10, 15);
