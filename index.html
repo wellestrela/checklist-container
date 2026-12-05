@@ -99,6 +99,12 @@ h2.sec{font-size:1.125rem;line-height:1.75rem;text-transform:uppercase}
 .ocr-status{display:flex;align-items:center;gap:.5rem;font-size:.8125rem;font-weight:600;color:var(--primary)}
 .ocr-status svg{width:1rem;height:1rem}
 .ocr-status[hidden]{display:none}
+.seal-row{display:flex;gap:.375rem;align-items:center}
+.seal-row .input{flex:1;min-width:0}
+.seal-del{flex:none;width:2.25rem;height:2.25rem;border-radius:calc(var(--radius) - 2px);border:1px solid var(--input);font-size:1.125rem;line-height:1;color:var(--destructive)}
+.seal-del:hover{background:color-mix(in oklab,var(--destructive) 8%,transparent)}
+.add-seal{font-weight:600;color:var(--primary)}
+.add-seal[hidden],.seal-del[hidden]{display:none}
 .visto-field{max-width:28rem}
 .sig-box{position:relative;height:7.5rem;border-radius:calc(var(--radius) - 2px);border:1px dashed var(--input);background:#fff;overflow:hidden}
 .sig-box.done{border-style:solid;border-color:var(--success)}
@@ -265,6 +271,12 @@ a.btn{text-decoration:none}
         <label class="field md-span-2"><span class="section-bar sm">Cliente</span><input class="input" data-f="cliente" aria-label="Cliente"></label>
         <label class="field"><span class="section-bar sm">Booking</span><input class="input" data-f="booking" aria-label="Booking"><span class="ocr-hint no-print" data-hint="booking"></span></label>
       </div>
+      <div class="data-grid" id="extra-seals" hidden>
+        <label class="field md-span-2 extra-seal" data-n="2" hidden><span class="section-bar sm">Lacre adicional 2</span><span class="seal-row"><input class="input" data-f="lacre_adicional_2" aria-label="Lacre adicional 2"><button type="button" class="seal-del no-print" data-del="2" aria-label="Remover lacre adicional 2">×</button></span><span class="ocr-hint no-print" data-hint="lacre_adicional_2"></span></label>
+        <label class="field md-span-2 extra-seal" data-n="3" hidden><span class="section-bar sm">Lacre adicional 3</span><span class="seal-row"><input class="input" data-f="lacre_adicional_3" aria-label="Lacre adicional 3"><button type="button" class="seal-del no-print" data-del="3" aria-label="Remover lacre adicional 3">×</button></span><span class="ocr-hint no-print" data-hint="lacre_adicional_3"></span></label>
+        <label class="field md-span-2 extra-seal" data-n="4" hidden><span class="section-bar sm">Lacre adicional 4</span><span class="seal-row"><input class="input" data-f="lacre_adicional_4" aria-label="Lacre adicional 4"><button type="button" class="seal-del no-print" data-del="4" aria-label="Remover lacre adicional 4">×</button></span><span class="ocr-hint no-print" data-hint="lacre_adicional_4"></span></label>
+      </div>
+      <div class="no-print"><button type="button" class="btn btn-outline add-seal" id="add-seal">+ Adicionar lacre adicional</button></div>
       <div class="person-grid">
         <label class="field"><span class="section-bar sm">Realizado por — Nome legível *</span><input class="input" data-f="nome" aria-label="Nome legível"></label>
         <label class="field"><span class="section-bar sm">Data e hora</span><input class="input" data-f="dataHora" readonly aria-label="Data e hora"></label>
@@ -940,21 +952,31 @@ const SECURITY = ['Chassi','Porta','Lateral direita','Lateral esquerda','Parede 
 const EMAIL_ENDPOINT = 'https://checklist-email.welington-f1a.workers.dev/';
 const LOCAL = 'Patio 1 REDEX';
 const INFO = 'Container amassado, arranhado e enferrujado dentro do padrão do armador';
-const LABELS = {intercambio:'Intercâmbio',porta:'Porta do container',interior:'Interior',lacre:'Lacre',avaria1:'Avaria 1',avaria2:'Avaria 2',avaria3:'Avaria 3',lacre2:'Lacre adicional'};
+const LABELS = {intercambio:'Intercâmbio',porta:'Porta do container',interior:'Interior',lacre:'Lacre',avaria1:'Avaria 1',avaria2:'Avaria 2',avaria3:'Avaria 3',lacre2:'Lacre adicional',lacre3:'Lacre adicional 2',lacre4:'Lacre adicional 3',lacre5:'Lacre adicional 4'};
 // Foto extra exigida quando o container está cheio e tem lacre adicional
-const LACRE2 = {kind:'lacre2',label:'Lacre adicional',hint:'Número do lacre adicional legível'};
+const ADD_SEALS = [
+  {n:1, field:'lacre_adicional',   kind:'lacre2', label:'Lacre adicional',   hint:'Número do lacre adicional legível'},
+  {n:2, field:'lacre_adicional_2', kind:'lacre3', label:'Lacre adicional 2', hint:'Número do lacre adicional 2 legível'},
+  {n:3, field:'lacre_adicional_3', kind:'lacre4', label:'Lacre adicional 3', hint:'Número do lacre adicional 3 legível'},
+  {n:4, field:'lacre_adicional_4', kind:'lacre5', label:'Lacre adicional 4', hint:'Número do lacre adicional 4 legível'}
+];
+const sealByKind = k => ADD_SEALS.find(a => a.kind === k);
+const isAddSeal = k => !!sealByKind(k);
 
-function needsLacre2() { return state.condition === 'cheio' && !!state.fields.lacre_adicional.trim(); }
+// lacres adicionais visíveis: o 1º sempre; os demais conforme o botão
+function activeSeals() { return ADD_SEALS.filter(a => a.n === 1 || a.n <= 1 + state.extraSeals); }
+function sealNeedsPhoto(a) { return state.condition === 'cheio' && a.n <= 1 + state.extraSeals && !!(state.fields[a.field] || '').trim(); }
+function sealPhotos() { return ADD_SEALS.filter(sealNeedsPhoto); }
 function requiredPhotos(cond, approved) {
   let base = cond === 'cheio' ? ['porta','lacre'] : cond === 'reaproveitado' ? ['interior','porta'] : ['intercambio','porta','interior','lacre'];
-  if (needsLacre2()) base = [...base, 'lacre2'];
+  base = [...base, ...sealPhotos().map(a => a.kind)];
   return approved === 'nao' ? [...base, ...DAMAGE.map(d => d.kind)] : base;
 }
 
 const state = {
   photos: {}, busy: {},
-  fields: {container:'',tam:'',tipo:'',tara:'',mgw:'',lacre:'',lacre_adicional:'',cliente:'',booking:'',nome:'',dataHora:new Date().toLocaleString('pt-BR'),local:LOCAL,info:INFO,complemento:''},
-  condition: '', detection: new Set(), security: new Set(), approved: '', visto: '',
+  fields: {container:'',tam:'',tipo:'',tara:'',mgw:'',lacre:'',lacre_adicional:'',lacre_adicional_2:'',lacre_adicional_3:'',lacre_adicional_4:'',cliente:'',booking:'',nome:'',dataHora:new Date().toLocaleString('pt-BR'),local:LOCAL,info:INFO,complemento:''},
+  condition: '', detection: new Set(), security: new Set(), approved: '', visto: '', extraSeals: 0,
   sharing: false, pdf: null, artwork: null
 };
 
@@ -1047,7 +1069,7 @@ async function attach(kind, file) {
   try { state.photos[kind] = await compress(file); ok = true; toast('success', 'Foto anexada'); }
   catch { toast('error', 'Não foi possível anexar a foto. Tente outra imagem.'); }
   finally { state.busy[kind] = false; update(); }
-  if (ok && ['porta','lacre','lacre2','intercambio'].includes(kind)) autoRead(kind);
+  if (ok && (['porta','lacre','intercambio'].includes(kind) || isAddSeal(kind))) autoRead(kind);
 }
 
 /* ---------- preenchimento automático pela foto ---------- */
@@ -1119,14 +1141,14 @@ const kgNum = v => { const n = parseInt(String(v ?? '').replace(/[^0-9]/g, ''), 
 async function autoRead(kind) {
   const img = state.photos[kind];
   ocrJobs++;
-  setStatus(kind === 'lacre2' ? 'Conferindo o número do lacre adicional na foto…' : kind === 'porta' ? 'Lendo container, código ISO, tara e MGW na foto…' : kind === 'intercambio' ? 'Lendo booking / reserva no intercâmbio…' : 'Lendo número do lacre na foto…');
+  setStatus(isAddSeal(kind) ? 'Conferindo o número do ' + sealByKind(kind).label.toLowerCase() + ' na foto…' : kind === 'porta' ? 'Lendo container, código ISO, tara e MGW na foto…' : kind === 'intercambio' ? 'Lendo booking / reserva no intercâmbio…' : 'Lendo número do lacre na foto…');
   updateButton();
   try {
     let r = null;
-    try { r = await readWithAI(kind === 'lacre2' ? 'lacre' : kind, img); }
+    try { r = await readWithAI(isAddSeal(kind) ? 'lacre' : kind, img); }
     catch (e) {
       console.warn('Leitura por IA indisponível, usando leitura no aparelho', e);
-      r = kind === 'lacre2' ? await OCR.readSeal(img) : kind === 'porta' ? await OCR.readDoor(img) : kind === 'intercambio' ? await OCR.readEir(img) : await OCR.readSeal(img);
+      r = isAddSeal(kind) ? await OCR.readSeal(img) : kind === 'porta' ? await OCR.readDoor(img) : kind === 'intercambio' ? await OCR.readEir(img) : await OCR.readSeal(img);
       if (r.tara) r.tara = kgNum(r.tara);
       if (r.mgw) r.mgw = kgNum(r.mgw);
     }
@@ -1143,16 +1165,17 @@ async function autoRead(kind) {
       const tara = kgNum(r.tara), mgw = kgNum(r.mgw);
       if (tara && tara >= 1200 && tara <= 8000 && setField('tara', kgFmt(tara))) filled.push('tara');
       if (mgw && mgw >= 20000 && mgw <= 40000 && setField('mgw', kgFmt(mgw))) filled.push('MGW');
-    } else if (kind === 'lacre2') {
+    } else if (isAddSeal(kind)) {
+      const a = sealByKind(kind);
       const lido = r.lacre && r.lacre.length >= 4 ? r.lacre : null;
-      const typed = state.fields.lacre_adicional.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      const typed = (state.fields[a.field] || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
       if (lido && typed && lido.replace(/[^A-Z0-9]/g, '') !== typed) {
-        markField('lacre_adicional', 'A foto mostra ' + lido + ' — confira');
-        toast('error', 'O lacre adicional na foto (' + lido + ') é diferente do digitado. Confira.');
+        markField(a.field, 'A foto mostra ' + lido + ' — confira');
+        toast('error', 'O ' + a.label.toLowerCase() + ' na foto (' + lido + ') é diferente do digitado. Confira.');
         return;
       }
-      if (lido) { markField('lacre_adicional', ''); toast('success', 'Lacre adicional confere com a foto.'); }
-      else toast('error', 'Não consegui ler o lacre adicional na foto. Confira o número manualmente.');
+      if (lido) { markField(a.field, ''); toast('success', a.label + ' confere com a foto.'); }
+      else toast('error', 'Não consegui ler o ' + a.label.toLowerCase() + ' na foto. Confira o número manualmente.');
       return;
     } else if (kind === 'intercambio') {
       if (r.booking && setField('booking', r.booking)) filled.push('booking' + (r.label && !/BOOKING/i.test(r.label) ? ' (' + r.label.toLowerCase() + ')' : ''));
@@ -1199,7 +1222,7 @@ function buildOptions(list, key, container, before) {
 /* ---------- render ---------- */
 function pendingList() {
   const req = requiredPhotos(state.condition, state.approved);
-  const missing = [...PHOTOS, LACRE2, ...DAMAGE].filter(p => req.includes(p.kind) && !state.photos[p.kind]);
+  const missing = [...PHOTOS, ...ADD_SEALS, ...DAMAGE].filter(p => req.includes(p.kind) && !state.photos[p.kind]);
   const f = state.fields;
   return {req, missing, list: [
     ...missing.map(p => 'Foto: ' + p.label),
@@ -1220,7 +1243,7 @@ function update() {
 
   const ph = $('#photos'); ph.innerHTML = '';
   PHOTOS.forEach(p => ph.appendChild(photoTile(p, req.includes(p.kind), false)));
-  if (needsLacre2()) ph.appendChild(photoTile(LACRE2, true, false));
+  sealPhotos().forEach(a => ph.appendChild(photoTile(a, true, false)));
 
   document.querySelectorAll('#cond label').forEach(l => {
     const k = l.dataset.k;
@@ -1251,6 +1274,7 @@ function update() {
     ? 'Pendente: <b class="text-destructive">' + esc(list.join(', ')) + '</b>'
     : '<b class="text-success">Checklist completo</b>';
 
+  renderSeals();
   renderSignature();
   updateButton(list);
   schedulePdf();
@@ -1391,7 +1415,7 @@ async function createPdf(root, sig) {
 
     for (const [kind, data] of Object.entries(state.photos)) {
       checkAbort(sig);
-      if (!data || (kind.startsWith('avaria') && state.approved !== 'nao') || (kind === 'lacre2' && !needsLacre2())) continue;
+      if (!data || (kind.startsWith('avaria') && state.approved !== 'nao') || (isAddSeal(kind) && !sealNeedsPhoto(sealByKind(kind)))) continue;
       doc.addPage();
       doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
       doc.text('Foto: ' + LABELS[kind], 10, 15);
@@ -1467,6 +1491,7 @@ async function emailCopy(file) {
     deteccao: [...state.detection].join(', ') || 'Nenhuma avaria marcada',
     seguranca: [...state.security].join(', '),
     aprovado: state.approved === 'sim' ? 'Sim' : state.approved === 'nao' ? 'Não' : ''};
+  fields.lacre_adicional = activeSeals().map(a => f[a.field]).filter(Boolean).join(', ');
   delete fields.info;
   try {
     const pdf = await fileToBase64(file);
@@ -1507,6 +1532,36 @@ function toJpeg(src) {
     img.onerror = reject;
     img.src = src;
   });
+}
+
+/* ---------- lacres adicionais (até 4) ---------- */
+function renderSeals() {
+  const n = state.extraSeals;
+  $('#extra-seals').hidden = n === 0;
+  document.querySelectorAll('.extra-seal').forEach(l => {
+    const k = +l.dataset.n;
+    l.hidden = k > 1 + n;
+    const del = l.querySelector('.seal-del');
+    if (del) del.hidden = k !== 1 + n;      // só o último pode ser removido
+  });
+  $('#add-seal').hidden = n >= 3;
+}
+function addSeal() {
+  if (state.extraSeals >= 3) return;
+  state.extraSeals++;
+  update();
+  const el = document.querySelector(`[data-f="lacre_adicional_${state.extraSeals + 1}"]`);
+  if (el) el.focus();
+}
+function removeSeal(n) {
+  const a = ADD_SEALS.find(x => x.n === n);
+  if (!a || n !== 1 + state.extraSeals) return;
+  state.fields[a.field] = '';
+  const el = document.querySelector(`[data-f="${a.field}"]`); if (el) el.value = '';
+  delete state.photos[a.kind]; delete auto[a.field];
+  markField(a.field, '');
+  state.extraSeals--;
+  update();
 }
 
 /* ---------- visto do conferente (assinatura com o dedo) ---------- */
@@ -1560,7 +1615,7 @@ function init() {
     const k = el.dataset.f;
     el.value = state.fields[k];
     const h = () => {
-      if (k === 'container' || k === 'lacre') {
+      if (k === 'container' || k.startsWith('lacre')) {
         const pos = el.selectionStart; el.value = el.value.toUpperCase().replace(k === 'container' ? /[^A-Z0-9]/g : /[^A-Z0-9-]/g, '');
         try { el.setSelectionRange(pos, pos); } catch {}
       }
@@ -1574,6 +1629,8 @@ function init() {
   });
   buildCondition();
   setupSignature();
+  $('#add-seal').addEventListener('click', addSeal);
+  document.querySelectorAll('.seal-del').forEach(b => b.addEventListener('click', e => { e.preventDefault(); removeSeal(+b.dataset.del); }));
   buildOptions(DETECTION, 'detection', $('#det'));
   buildOptions(SECURITY, 'security', $('#secl'), $('#mark7'));
   $('#mark7').addEventListener('click', () => { state.security = new Set(SECURITY.slice(0, 7)); update(); });
