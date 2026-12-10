@@ -106,6 +106,8 @@ h2.sec{font-size:1.125rem;line-height:1.75rem;text-transform:uppercase}
 .add-seal{font-weight:600;color:var(--primary)}
 .add-seal[hidden],.seal-del[hidden]{display:none}
 [hidden]{display:none!important}
+.minuta-card{padding-top:1rem;padding-bottom:1rem}
+.minuta-card .field{max-width:20rem}
 .visto-field{max-width:28rem}
 .sig-box{position:relative;height:7.5rem;border-radius:calc(var(--radius) - 2px);border:1px dashed var(--input);background:#fff;overflow:hidden}
 .sig-box.done{border-style:solid;border-color:var(--success)}
@@ -247,6 +249,10 @@ a.btn{text-decoration:none}
       </div>
     </header>
 
+    <section class="card minuta-card">
+      <label class="field"><span class="section-bar sm">Minuta de agendamento</span><input class="input" data-f="minuta" inputmode="numeric" autocomplete="off" aria-label="Minuta de agendamento"><span class="ocr-hint no-print" data-hint="minuta"></span></label>
+    </section>
+
     <section class="card" data-pdf-exclude>
       <div class="sec-head">
         <h2 class="sec font-display">1. Fotos obrigatórias</h2>
@@ -258,9 +264,6 @@ a.btn{text-decoration:none}
     <section class="card space-y">
       <h2 class="sec font-display">2. Dados</h2>
       <p class="ocr-status no-print" id="ocr-status" hidden></p>
-      <div class="data-grid">
-        <label class="field md-span-2"><span class="section-bar sm">Minuta de agendamento</span><input class="input" data-f="minuta" inputmode="numeric" autocomplete="off" aria-label="Minuta de agendamento"><span class="ocr-hint no-print" data-hint="minuta"></span></label>
-      </div>
       <div class="data-grid">
         <label class="field span-2"><span class="section-bar sm">Container *</span><input class="input" data-f="container" aria-label="Container *"><span class="ocr-hint no-print" data-hint="container"></span></label>
         <label class="field"><span class="section-bar sm">Tam</span><select class="select empty" data-f="tam" aria-label="Tam"><option value="">Selecionar</option><option>20</option><option>40</option><option>45</option></select><span class="ocr-hint no-print" data-hint="tam"></span></label>
