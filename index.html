@@ -259,6 +259,9 @@ a.btn{text-decoration:none}
       <h2 class="sec font-display">2. Dados</h2>
       <p class="ocr-status no-print" id="ocr-status" hidden></p>
       <div class="data-grid">
+        <label class="field md-span-2"><span class="section-bar sm">Minuta de agendamento</span><input class="input" data-f="minuta" inputmode="numeric" autocomplete="off" aria-label="Minuta de agendamento"><span class="ocr-hint no-print" data-hint="minuta"></span></label>
+      </div>
+      <div class="data-grid">
         <label class="field span-2"><span class="section-bar sm">Container *</span><input class="input" data-f="container" aria-label="Container *"><span class="ocr-hint no-print" data-hint="container"></span></label>
         <label class="field"><span class="section-bar sm">Tam</span><select class="select empty" data-f="tam" aria-label="Tam"><option value="">Selecionar</option><option>20</option><option>40</option><option>45</option></select><span class="ocr-hint no-print" data-hint="tam"></span></label>
         <label class="field"><span class="section-bar sm">Tipo</span><select class="select empty" data-f="tipo" aria-label="Tipo"><option value="">Selecionar</option><option>HC</option><option>FR</option><option>FRHC</option><option>DRY</option><option>OT</option><option>OTHC</option></select><span class="ocr-hint no-print" data-hint="tipo"></span></label>
@@ -976,7 +979,7 @@ function requiredPhotos(cond, approved) {
 
 const state = {
   photos: {}, busy: {},
-  fields: {container:'',tam:'',tipo:'',tara:'',mgw:'',lacre:'',lacre_adicional:'',lacre_adicional_2:'',lacre_adicional_3:'',lacre_adicional_4:'',cliente:'',booking:'',nome:'',dataHora:new Date().toLocaleString('pt-BR'),local:LOCAL,info:INFO,complemento:''},
+  fields: {minuta:'',container:'',tam:'',tipo:'',tara:'',mgw:'',lacre:'',lacre_adicional:'',lacre_adicional_2:'',lacre_adicional_3:'',lacre_adicional_4:'',cliente:'',booking:'',nome:'',dataHora:new Date().toLocaleString('pt-BR'),local:LOCAL,info:INFO,complemento:''},
   condition: '', detection: new Set(), security: new Set(), approved: '', visto: '', extraSeals: 0,
   sharing: false, pdf: null, artwork: null
 };
@@ -1616,6 +1619,7 @@ function init() {
     const k = el.dataset.f;
     el.value = state.fields[k];
     const h = () => {
+      if (k === 'minuta') { el.value = el.value.replace(/\D/g, ''); }
       if (k === 'container' || k.startsWith('lacre')) {
         const pos = el.selectionStart; el.value = el.value.toUpperCase().replace(k === 'container' ? /[^A-Z0-9]/g : /[^A-Z0-9-]/g, '');
         try { el.setSelectionRange(pos, pos); } catch {}
