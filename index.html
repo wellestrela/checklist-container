@@ -108,6 +108,7 @@ h2.sec{font-size:1.125rem;line-height:1.75rem;text-transform:uppercase}
 [hidden]{display:none!important}
 .minuta-card{padding-top:1rem;padding-bottom:1rem}
 .minuta-card .field{max-width:20rem}
+.cond.req .field-label{color:var(--destructive)}
 .visto-field{max-width:28rem}
 .sig-box{position:relative;height:7.5rem;border-radius:calc(var(--radius) - 2px);border:1px dashed var(--input);background:#fff;overflow:hidden}
 .sig-box.done{border-style:solid;border-color:var(--success)}
@@ -271,7 +272,7 @@ a.btn{text-decoration:none}
         <label class="field"><span class="section-bar sm">Tara</span><input class="input" data-f="tara" aria-label="Tara"><span class="ocr-hint no-print" data-hint="tara"></span></label>
         <label class="field"><span class="section-bar sm">MGW</span><input class="input" data-f="mgw" aria-label="MGW"><span class="ocr-hint no-print" data-hint="mgw"></span></label>
       </div>
-      <div class="cond" id="cond"><span class="field-label">Condição:</span></div>
+      <div class="cond" id="cond"><span class="field-label">Condição *:</span></div>
       <div class="data-grid">
         <label class="field"><span class="section-bar sm">Lacre *</span><input class="input" data-f="lacre" aria-label="Lacre *"><span class="ocr-hint no-print" data-hint="lacre"></span></label>
         <label class="field md-span-2"><span class="section-bar sm">Lacre adicional</span><input class="input" data-f="lacre_adicional" aria-label="Lacre adicional"><span class="ocr-hint no-print" data-hint="lacre_adicional"></span></label>
@@ -1236,6 +1237,7 @@ function pendingList() {
     ...(f.container ? [] : ['Container']),
     ...(f.lacre ? [] : ['Lacre']),
     ...(f.nome ? [] : ['Nome legível']),
+    ...(state.condition ? [] : ['Condição (vazio, reaproveitamento ou cheio)']),
     ...(state.visto ? [] : ['Visto do conferente']),
     ...(state.approved ? [] : ['Aprovado (sim/não)'])
   ]};
@@ -1281,6 +1283,7 @@ function update() {
     ? 'Pendente: <b class="text-destructive">' + esc(list.join(', ')) + '</b>'
     : '<b class="text-success">Checklist completo</b>';
 
+  $('#cond').classList.toggle('req', !state.condition);
   renderSeals();
   renderSignature();
   updateButton(list);
@@ -1305,7 +1308,7 @@ function schedulePdf() {
   clearTimeout(pdfTimer);
   if (pdfAbort) pdfAbort.abort();
   const f = state.fields;
-  if (!state.artwork || !f.container || !f.lacre || !f.nome || !state.visto || !state.approved) return;
+  if (!state.artwork || !f.container || !f.lacre || !f.nome || !state.condition || !state.visto || !state.approved) return;
   if (Object.values(state.busy).some(Boolean) || ocrJobs) return;
   if (requiredPhotos(state.condition, state.approved).some(k => !state.photos[k])) return;
   const ctrl = new AbortController(); pdfAbort = ctrl;
